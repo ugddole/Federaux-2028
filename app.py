@@ -3529,35 +3529,88 @@ def materiel_export():
                       download_name=f'materiel_dole2028_{datetime.now().strftime("%Y%m%d_%H%M")}.xlsx',
                       mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
-def parse_materiel_file(file_storage):
-    import openpyxl
-    wb = openpyxl.load_workbook(file_storage, data_only=True)
-    ws = None
-    for s in wb.worksheets:
-        if 'materiel' in _normalize(s.title) or 'matériel' in s.title.lower():
-            ws = s
-            break
-    if ws is None:
-        ws = wb.worksheets[0]
-    rows = list(ws.iter_rows(values_only=True))
+MATERIEL_IMPORT_MAX_LIGNES = 2000   # au-delà, le fichier n'est sûrement pas une liste de matériel
+MATERIEL_IMPORT_MAX_VIDES  = 200    # on arrête la lecture après autant de lignes vides d'affilée
 
-    data = []
-    for row in rows[2:]:
-        if not row or not row[0]:
-            continue  # ligne vide ou bandeau de titre
-        intitule = str(row[0]).strip()
-        if not intitule:
-            continue
-        description = str(row[1]).strip() if len(row) > 1 and row[1] else ''
-        fournisseur = str(row[2]).strip() if len(row) > 2 and row[2] else ''
-        qte_raw = row[3] if len(row) > 3 else None
-        try:
-            quantite = int(qte_raw) if qte_raw not in (None, '') else 1
-        except (ValueError, TypeError):
-            quantite = 1
-        data.append(dict(intitule=intitule, description=description,
-                          fournisseur=fournisseur, quantite=quantite))
-    return data
+
+def parse_materiel_file(file_storage):
+    """Lit un fichier Excel de matériel.
+
+    Lecture en mode « read_only » (flux) : un classeur dont la mise en forme
+    descend jusqu'à la ligne 1 048 576 ne charge plus tout en mémoire, ce qui
+    faisait tomber le serveur. Lève ValueError avec un message lisible si le
+    fichier ne convient pas.
+    """
+    import openpyxl
+    from zipfile import BadZipFile
+
+    nom = (file_storage.filename or '').lower()
+    if not nom.endswith(('.xlsx', '.xlsm')):
+        raise ValueError("format non pris en charge. Enregistrez le fichier au format Excel (.xlsx) puis réessayez.")
+    try:
+        wb = openpyxl.load_workbook(file_storage, read_only=True, data_only=True)
+    except (BadZipFile, KeyError, OSError, ValueError):
+        raise ValueError("ce fichier n'est pas un classeur Excel .xlsx valide.")
+
+    try:
+        ws = None
+        for s in wb.worksheets:
+            if 'materiel' in _normalize(s.title):
+                ws = s
+                break
+        if ws is None:
+            ws = wb.worksheets[0]
+
+        lignes = ws.iter_rows(values_only=True)
+
+        # Repère la ligne d'en-tête (« Intitulé ») dans les 10 premières lignes ;
+        # sinon on garde l'ancien comportement : bandeau titre + en-tête = 2 lignes.
+        debut = []
+        for _ in range(10):
+            try:
+                debut.append(next(lignes))
+            except StopIteration:
+                break
+        idx_entete = None
+        for i, row in enumerate(debut):
+            if row and row[0] is not None and 'intitul' in _normalize(row[0]):
+                idx_entete = i
+                break
+        premieres = debut[idx_entete + 1:] if idx_entete is not None else debut[2:]
+
+        data = []
+        vides = 0
+
+        def traiter(row):
+            nonlocal vides
+            row = tuple(row or ())
+            if not row or row[0] is None or not str(row[0]).strip():
+                vides += 1
+                return
+            vides = 0
+            intitule = str(row[0]).strip()
+            description = str(row[1]).strip() if len(row) > 1 and row[1] is not None else ''
+            fournisseur = str(row[2]).strip() if len(row) > 2 and row[2] is not None else ''
+            qte_raw = row[3] if len(row) > 3 else None
+            try:
+                quantite = int(float(qte_raw)) if qte_raw not in (None, '') else 1
+            except (ValueError, TypeError):
+                quantite = 1
+            data.append(dict(intitule=intitule[:200], description=description[:1000],
+                             fournisseur=fournisseur[:200], quantite=quantite))
+
+        for row in premieres:
+            traiter(row)
+        for row in lignes:
+            if vides >= MATERIEL_IMPORT_MAX_VIDES:
+                break
+            traiter(row)
+            if len(data) > MATERIEL_IMPORT_MAX_LIGNES:
+                raise ValueError(f"plus de {MATERIEL_IMPORT_MAX_LIGNES} lignes détectées. "
+                                 "Vérifiez qu'il s'agit bien de la liste du matériel.")
+        return data
+    finally:
+        wb.close()
 
 @app.route('/materiel/import', methods=['GET', 'POST'])
 @login_required
@@ -3587,8 +3640,11 @@ def materiel_import():
             nb_doublons = sum(1 for r in rows if r['doublon'])
             return render_template('materiel_import_preview.html', rows=rows, total=len(rows),
                                    nb_doublons=nb_doublons, tmp_file=os.path.basename(tmp_path))
+        except ValueError as e:
+            flash(f'Import impossible : {e}', 'danger')
         except Exception as e:
-            flash(f'Erreur de lecture : {e}', 'danger')
+            app.logger.exception('Erreur pendant l\'analyse du fichier matériel %r', file.filename)
+            flash(f'Erreur de lecture du fichier : {e}', 'danger')
     return render_template('materiel_import.html')
 
 @app.route('/materiel/import/confirm', methods=['POST'])

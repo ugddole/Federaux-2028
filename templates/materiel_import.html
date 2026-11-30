@@ -36,7 +36,7 @@
           </div>
           <div id="file-name" style="margin-top:12px;font-size:13px;color:var(--pink);font-weight:700;display:none;"></div>
         </div>
-        <input type="file" id="file-input" name="file" accept=".xlsx,.xls" style="display:none;" required>
+        <input type="file" id="file-input" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none;" required>
 
         <div class="d-grid mt-4">
           <button type="submit" class="btn-fscf py-3" style="font-size:15px;" id="submit-btn" disabled>
@@ -74,6 +74,12 @@ input.addEventListener('change', () => {
 ['dragleave','drop'].forEach(ev => dropZ.addEventListener(ev, e => {
   e.preventDefault(); dropZ.style.borderColor = '#ccc'; dropZ.style.background = '#fafafa';
 }));
+document.getElementById('import-form').addEventListener('submit', () => {
+  // évite les doubles envois pendant l'analyse
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Analyse en cours…';
+});
+
 dropZ.addEventListener('drop', e => {
   e.preventDefault();
   if (e.dataTransfer.files.length) {
