@@ -13,6 +13,7 @@
       <div class="mb-3">
         <label class="form-label">Fichier Excel (.xlsx)</label>
         <input type="file" name="fichier" accept=".xlsx" class="form-control" required>
+        <script src="{{ url_for('static', filename='js/upload-copie.js') }}"></script>
       </div>
       <button type="submit" class="btn-fscf"><i class="bi bi-upload me-2"></i>Importer</button>
       <a href="{{ url_for('programme') }}" class="btn-fscf-outline">Annuler</a>
