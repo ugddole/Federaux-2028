@@ -3533,6 +3533,53 @@ MATERIEL_IMPORT_MAX_LIGNES = 2000   # au-delà, le fichier n'est sûrement pas u
 MATERIEL_IMPORT_MAX_VIDES  = 200    # on arrête la lecture après autant de lignes vides d'affilée
 
 
+def reparer_xlsx_tronque(contenu):
+    """Reconstruit un .xlsx dont la fin a été coupée pendant l'envoi.
+
+    Sur certaines tablettes Android, le navigateur se trompe sur la taille d'un
+    fichier modifié par une autre appli (Excel, Sheets…) et n'envoie pas les
+    derniers octets. Un .xlsx est un zip : la fin contient seulement l'index
+    (« répertoire central »), les données sont toutes au début. On relit donc
+    chaque élément à partir de son en-tête local et on réécrit un zip propre.
+    Retourne les octets du nouveau zip, ou None si rien n'est récupérable.
+    """
+    import struct, zlib, zipfile
+    entrees = []
+    pos = 0
+    while True:
+        pos = contenu.find(b'PK\x03\x04', pos)
+        if pos < 0 or pos + 30 > len(contenu):
+            break
+        (_, flag, methode, _, _, _, csize, _, nlen, xlen) = struct.unpack('<HHHHHIIIHH', contenu[pos + 4:pos + 30])
+        nom = contenu[pos + 30:pos + 30 + nlen].decode('utf-8' if flag & 0x800 else 'cp437', errors='replace')
+        debut = pos + 30 + nlen + xlen
+        try:
+            if methode == 8:      # deflate : le flux se termine tout seul
+                d = zlib.decompressobj(-15)
+                donnees = d.decompress(contenu[debut:])
+                if not d.eof:
+                    break             # élément coupé : on s'arrête là
+                fin = len(contenu) - len(d.unused_data)
+            elif methode == 0 and csize:
+                donnees = contenu[debut:debut + csize]
+                if len(donnees) < csize:
+                    break
+                fin = debut + csize
+            else:
+                break
+        except zlib.error:
+            break
+        entrees.append((nom, donnees))
+        pos = fin
+    if not entrees or not any(n == '[Content_Types].xml' for n, _ in entrees):
+        return None
+    sortie = BytesIO()
+    with zipfile.ZipFile(sortie, 'w', zipfile.ZIP_DEFLATED) as z:
+        for nom, donnees in entrees:
+            z.writestr(nom, donnees)
+    return sortie.getvalue()
+
+
 def parse_materiel_file(file_storage):
     """Lit un fichier Excel de matériel.
 
@@ -3559,9 +3606,18 @@ def parse_materiel_file(file_storage):
     try:
         wb = openpyxl.load_workbook(BytesIO(contenu), read_only=True, data_only=True)
     except (BadZipFile, KeyError, OSError, ValueError) as e:
-        app.logger.warning('Import matériel : classeur illisible (%d octets) : %r', taille, e)
-        raise ValueError(f"ce fichier n'est pas un classeur Excel .xlsx valide "
-                         f"({taille} octets reçus, détail : {e}).")
+        app.logger.warning('Import matériel : classeur illisible (%d octets) : %r, tentative de réparation', taille, e)
+        repare = reparer_xlsx_tronque(contenu)
+        wb = None
+        if repare:
+            try:
+                wb = openpyxl.load_workbook(BytesIO(repare), read_only=True, data_only=True)
+                app.logger.warning('Import matériel : fichier réparé (%d -> %d octets)', taille, len(repare))
+            except Exception as e2:
+                app.logger.warning('Import matériel : réparation impossible : %r', e2)
+        if wb is None:
+            raise ValueError(f"ce fichier n'est pas un classeur Excel .xlsx valide "
+                             f"({taille} octets reçus, détail : {e}).")
 
     try:
         ws = None
