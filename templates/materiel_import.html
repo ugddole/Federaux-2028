@@ -58,13 +58,37 @@ const dropZ   = document.getElementById('drop-zone');
 const nameDiv = document.getElementById('file-name');
 const btn     = document.getElementById('submit-btn');
 
-input.addEventListener('change', () => {
-  if (input.files.length) {
-    nameDiv.textContent = '📄 ' + input.files[0].name;
-    nameDiv.style.display = 'block';
+// Sur téléphone, un fichier choisi dans Google Drive, Téléchargements ou ouvert
+// dans Excel peut « changer » entre le choix et l'envoi : le navigateur refuse
+// alors d'envoyer (ERR_UPLOAD_FILE_CHANGED). On copie donc le fichier en mémoire
+// dès qu'il est choisi, et c'est cette copie qui est envoyée.
+input.addEventListener('change', async () => {
+  if (!input.files.length) return;
+  const original = input.files[0];
+  btn.disabled = true;
+  nameDiv.style.display = 'block';
+  nameDiv.textContent = '⏳ Lecture de ' + original.name + '…';
+  try {
+    const contenu = await original.arrayBuffer();
+    const copie = new File([contenu], original.name, {
+      type: original.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      lastModified: Date.now()
+    });
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(copie);
+      input.files = dt.files;   // ne redéclenche pas « change »
+    } catch (e) { /* navigateur ancien : on garde le fichier d'origine */ }
+    nameDiv.textContent = '📄 ' + original.name;
     dropZ.style.borderColor = 'var(--pink)';
     dropZ.style.background  = '#fff5fa';
     btn.disabled = false;
+  } catch (e) {
+    input.value = '';
+    nameDiv.textContent = '⚠️ Impossible de lire ce fichier. Fermez-le dans Excel ou Drive, ' +
+                          'enregistrez-le sur le téléphone puis choisissez-le à nouveau.';
+    dropZ.style.borderColor = '#ccc';
+    dropZ.style.background  = '#fafafa';
   }
 });
 
