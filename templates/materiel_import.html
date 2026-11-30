@@ -70,6 +70,7 @@ input.addEventListener('change', async () => {
   nameDiv.textContent = '⏳ Lecture de ' + original.name + '…';
   try {
     const contenu = await original.arrayBuffer();
+    if (contenu.byteLength === 0) throw new Error('fichier vide');
     const copie = new File([contenu], original.name, {
       type: original.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       lastModified: Date.now()
@@ -79,7 +80,7 @@ input.addEventListener('change', async () => {
       dt.items.add(copie);
       input.files = dt.files;   // ne redéclenche pas « change »
     } catch (e) { /* navigateur ancien : on garde le fichier d'origine */ }
-    nameDiv.textContent = '📄 ' + original.name;
+    nameDiv.textContent = '📄 ' + original.name + ' (' + Math.max(1, Math.round(contenu.byteLength / 1024)) + ' Ko)';
     dropZ.style.borderColor = 'var(--pink)';
     dropZ.style.background  = '#fff5fa';
     btn.disabled = false;

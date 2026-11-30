@@ -3547,10 +3547,21 @@ def parse_materiel_file(file_storage):
     nom = (file_storage.filename or '').lower()
     if not nom.endswith(('.xlsx', '.xlsm')):
         raise ValueError("format non pris en charge. Enregistrez le fichier au format Excel (.xlsx) puis réessayez.")
+    contenu = file_storage.read()
+    taille = len(contenu)
+    app.logger.warning('Import matériel : %r reçu, %d octets, début %r', file_storage.filename, taille, contenu[:8])
+    if taille == 0:
+        raise ValueError("le fichier est arrivé vide (0 octet). Le téléphone n'a pas pu le lire : "
+                         "ouvrez-le une fois dans l'application Fichiers, ou copiez-le dans Téléchargements, puis réessayez.")
+    if not contenu.startswith(b'PK'):
+        raise ValueError(f"le fichier reçu ({taille} octets) n'est pas un classeur .xlsx "
+                         f"(début : {contenu[:8]!r}).")
     try:
-        wb = openpyxl.load_workbook(file_storage, read_only=True, data_only=True)
-    except (BadZipFile, KeyError, OSError, ValueError):
-        raise ValueError("ce fichier n'est pas un classeur Excel .xlsx valide.")
+        wb = openpyxl.load_workbook(BytesIO(contenu), read_only=True, data_only=True)
+    except (BadZipFile, KeyError, OSError, ValueError) as e:
+        app.logger.warning('Import matériel : classeur illisible (%d octets) : %r', taille, e)
+        raise ValueError(f"ce fichier n'est pas un classeur Excel .xlsx valide "
+                         f"({taille} octets reçus, détail : {e}).")
 
     try:
         ws = None

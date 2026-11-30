@@ -26,6 +26,7 @@
       boutons.forEach(function (b) { b.disabled = true; });
       try {
         var contenu = await original.arrayBuffer();
+        if (contenu.byteLength === 0) throw new Error('fichier vide');
         var copie = new File([contenu], original.name, {
           type: original.type || 'application/octet-stream',
           lastModified: Date.now()
