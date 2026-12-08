@@ -357,6 +357,7 @@ DEFAULT_DROITS_CONFIG = {
     ('page', 'programme_national'): {'organisation', 'administration'},
     ('page', 'reunions'): {'organisation', 'administration'},
     ('page', 'idees'): {'communication', 'organisation', 'administration'},
+    ('page', 'organigramme'): {'communication', 'organisation', 'administration', 'staff'},
     ('forum_cat', 'Bénévoles'): {'organisation', 'communication', 'staff'},
     ('forum_cat', 'Technique & Matériel'): {'organisation', 'communication', 'staff'},
 }
@@ -372,6 +373,14 @@ def seed_droits_config_if_empty():
                     (rtype, rkey, d))
         conn.commit()
     conn.close()
+
+ORGANIGRAMME_DEPART = [
+    ('Administration et finances', [('Administrative', 1), ('Finances', 1), ('Partenariats publics et privés', 0)]),
+    ('Communication', [('Communication', 0), ('Presse', 0), ('Publicité et programme', 1)]),
+    ('Accueil et restauration', [('Accueil', 1), ('Hébergement', 1), ('Restauration', 1), ('Buvette et bar', 1)]),
+    ('Logistique et sécurité', [('Logistique', 1), ('Transport', 0), ('Sécurité', 1), ('Développement durable', 0)]),
+    ('Animation et protocole', [('Protocole / Récompenses', 0), ('Décoration', 0), ('Fête de nuit', 0)]),
+]
 
 def migrate_db():
     conn = get_db()
@@ -570,6 +579,33 @@ def migrate_db():
     except Exception:
         pass
 
+    # ── Organigramme du comité d'organisation ──
+    c.execute('''CREATE TABLE IF NOT EXISTS organigramme (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,              -- responsable | pole | commission
+        parent_id INTEGER,               -- pôle d'une commission
+        titre TEXT DEFAULT '',
+        prenom TEXT DEFAULT '',
+        nom TEXT DEFAULT '',
+        email TEXT DEFAULT '',
+        telephone TEXT DEFAULT '',
+        imperative INTEGER DEFAULT 0
+    )''')
+    # Structure de départ, créée une seule fois (les noms et coordonnées se
+    # saisissent dans l'application : ils ne sont pas écrits dans le code).
+    c.execute('BEGIN IMMEDIATE')
+    if not c.execute('SELECT COUNT(*) FROM organigramme').fetchone()[0]:
+        for _ in range(2):
+            c.execute("INSERT INTO organigramme (type) VALUES ('responsable')")
+        for pole, commissions in ORGANIGRAMME_DEPART:
+            c.execute("INSERT INTO organigramme (type,titre) VALUES ('pole',?)", (pole,))
+            pid = c.lastrowid
+            for titre, imperative in commissions:
+                c.execute("INSERT INTO organigramme (type,parent_id,titre,imperative) VALUES ('commission',?,?,?)",
+                          (pid, titre, imperative))
+        for d in ('communication', 'organisation', 'administration', 'staff'):
+            c.execute("INSERT OR IGNORE INTO droits_config (resource_type,resource_key,droit) VALUES ('page','organigramme',?)", (d,))
+
     conn.commit()
     conn.close()
 
@@ -643,6 +679,7 @@ PAGE_DEFS = {
     'programme_national': {'url': 'programme_national', 'icon': 'bi-file-earmark-text-fill', 'label': 'Programme national'},
     'reunions': {'url': 'reunions_list', 'icon': 'bi-calendar-event', 'label': 'Réunions'},
     'idees': {'url': 'idees_list', 'icon': 'bi-lightbulb-fill', 'label': 'Boîte à idées'},
+    'organigramme': {'url': 'organigramme', 'icon': 'bi-diagram-3-fill', 'label': 'Organigramme'},
 }
 # 'administration' et 'droits_recap' restent volontairement hors matrice éditable
 # (accès admin uniquement, en dur) pour qu'un mauvais réglage ne puisse jamais
@@ -1119,7 +1156,9 @@ def dashboard():
     ''').fetchall()
     conn.close()
     menus = get_menus_visibles(current_user)
-    return render_template('dashboard.html', stats=stats, logs=logs, menus=menus)
+    orga = get_organigramme() if est_autorise('page', 'organigramme', current_user) else None
+    return render_template('dashboard.html', stats=stats, logs=logs, menus=menus,
+                           orga=orga, orga_gestion=peut_gerer_organigramme())
 
 # ── PARTICIPANTS ──────────────────────────────────────────────────────────────
 @app.route('/participants')
@@ -4094,6 +4133,80 @@ def idee_delete(id):
     conn.commit(); conn.close()
     flash('Idée supprimée.', 'success')
     return redirect(url_for('idees_list'))
+
+# ── ORGANIGRAMME DU COMITÉ D'ORGANISATION ──────────────────────────────────
+def peut_gerer_organigramme():
+    return (est_autorise('page', 'organigramme', current_user)
+            and (current_user.is_staff or current_user.has_droit('organisation')
+                 or current_user.has_droit('administration')))
+
+def get_organigramme():
+    conn = get_db()
+    rows = [dict(r) for r in conn.execute('SELECT * FROM organigramme ORDER BY id').fetchall()]
+    conn.close()
+    poles = [r for r in rows if r['type'] == 'pole']
+    for p in poles:
+        p['commissions'] = [r for r in rows if r['type'] == 'commission' and r['parent_id'] == p['id']]
+    return {'responsables': [r for r in rows if r['type'] == 'responsable'], 'poles': poles}
+
+def _champs_organigramme():
+    return [request.form.get(k, '').strip()[:120] for k in ('prenom', 'nom', 'email', 'telephone')]
+
+def _retour_organigramme():
+    return redirect(url_for('dashboard', _anchor='organigramme'))
+
+@app.route('/organigramme')
+@login_required
+def organigramme():
+    if not est_autorise('page', 'organigramme', current_user): abort(403)
+    return _retour_organigramme()
+
+@app.route('/organigramme/<int:id>/edit', methods=['POST'])
+@login_required
+def organigramme_edit(id):
+    if not peut_gerer_organigramme(): abort(403)
+    conn = get_db()
+    item = conn.execute('SELECT * FROM organigramme WHERE id=?', (id,)).fetchone()
+    if not item:
+        conn.close(); abort(404)
+    titre = request.form.get('titre', '').strip()[:120] or item['titre']
+    imperative = item['imperative']
+    if item['type'] == 'commission':
+        imperative = 1 if request.form.get('imperative') else 0
+    conn.execute('UPDATE organigramme SET prenom=?,nom=?,email=?,telephone=?,titre=?,imperative=? WHERE id=?',
+                 (*_champs_organigramme(), titre, imperative, id))
+    conn.commit(); conn.close()
+    flash('Organigramme mis à jour.', 'success')
+    return _retour_organigramme()
+
+@app.route('/organigramme/<int:pole_id>/ajouter', methods=['POST'])
+@login_required
+def organigramme_add(pole_id):
+    if not peut_gerer_organigramme(): abort(403)
+    titre = request.form.get('titre', '').strip()[:120]
+    conn = get_db()
+    if not conn.execute("SELECT 1 FROM organigramme WHERE id=? AND type='pole'", (pole_id,)).fetchone():
+        conn.close(); abort(404)
+    if titre:
+        conn.execute("INSERT INTO organigramme (type,parent_id,titre,prenom,nom,email,telephone,imperative) "
+                     "VALUES ('commission',?,?,?,?,?,?,?)",
+                     (pole_id, titre, *_champs_organigramme(), 1 if request.form.get('imperative') else 0))
+        conn.commit()
+        flash('Sous-tâche ajoutée.', 'success')
+    else:
+        flash('Indiquez le nom de la sous-tâche.', 'warning')
+    conn.close()
+    return _retour_organigramme()
+
+@app.route('/organigramme/<int:id>/supprimer', methods=['POST'])
+@login_required
+def organigramme_delete(id):
+    if not peut_gerer_organigramme(): abort(403)
+    conn = get_db()
+    conn.execute("DELETE FROM organigramme WHERE id=? AND type='commission'", (id,))
+    conn.commit(); conn.close()
+    flash('Sous-tâche supprimée.', 'success')
+    return _retour_organigramme()
 
 # ── RUN ───────────────────────────────────────────────────────────────────────
 init_db()

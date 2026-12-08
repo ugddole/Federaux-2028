@@ -1,0 +1,102 @@
+{% macro contact(x) %}
+  {% if x.prenom or x.nom %}<div class="orga-nom">{{ x.prenom }} {{ x.nom }}</div>{% endif %}
+  {% if x.telephone %}<div><a href="tel:{{ x.telephone|replace(' ', '') }}"><i class="bi bi-telephone me-1"></i>{{ x.telephone }}</a></div>{% endif %}
+  {% if x.email %}<div><a href="mailto:{{ x.email }}"><i class="bi bi-envelope me-1"></i>{{ x.email }}</a></div>{% endif %}
+{% endmacro %}
+
+{% macro champs(x) %}
+  <input class="form-control form-control-sm" name="prenom" placeholder="Prénom" maxlength="120" value="{{ x.prenom if x else '' }}">
+  <input class="form-control form-control-sm" name="nom" placeholder="Nom" maxlength="120" value="{{ x.nom if x else '' }}">
+  <input class="form-control form-control-sm" name="email" type="email" placeholder="Mail" maxlength="120" value="{{ x.email if x else '' }}">
+  <input class="form-control form-control-sm" name="telephone" type="tel" placeholder="Téléphone" maxlength="120" value="{{ x.telephone if x else '' }}">
+{% endmacro %}
+
+{% macro modifier(x) %}
+  <details class="orga-edit">
+    <summary><i class="bi bi-pencil-square me-1"></i>Modifier</summary>
+    <form method="post" action="{{ url_for('organigramme_edit', id=x.id) }}" class="d-grid gap-1 mt-1">
+      {% if x.type == 'commission' %}
+      <input class="form-control form-control-sm" name="titre" maxlength="120" value="{{ x.titre }}" required>
+      {% endif %}
+      {{ champs(x) }}
+      {% if x.type == 'commission' %}
+      <label class="small"><input type="checkbox" name="imperative" {% if x.imperative %}checked{% endif %}> Commission impérative</label>
+      {% endif %}
+      <button class="btn btn-sm btn-primary">Enregistrer</button>
+    </form>
+    {% if x.type == 'commission' %}
+    <form method="post" action="{{ url_for('organigramme_delete', id=x.id) }}" class="d-grid mt-1"
+          onsubmit="return confirm('Supprimer cette sous-tâche ?');">
+      <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash me-1"></i>Supprimer</button>
+    </form>
+    {% endif %}
+  </details>
+{% endmacro %}
+
+<div class="fscf-card mb-4" id="organigramme">
+  <div class="fscf-card-header"><i class="bi bi-diagram-3-fill me-2"></i>Comité d'organisation</div>
+  <div class="fscf-card-body orga">
+    <div class="orga-tete">
+      <div class="orga-titre">Comité d'organisation · Union Gymnique Doloise</div>
+      <div class="orga-responsables">
+        {% for r in orga.responsables %}
+        <div class="orga-responsable">
+          {% if not (r.prenom or r.nom) %}<div class="orga-nom">Responsable à renseigner</div>{% endif %}
+          {{ contact(r) }}
+          {% if orga_gestion %}{{ modifier(r) }}{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="orga-poles">
+      {% for p in orga.poles %}
+      <div>
+        <div class="orga-pole">
+          <div class="orga-titre">{{ p.titre }}</div>
+          {{ contact(p) }}
+          {% if orga_gestion %}{{ modifier(p) }}{% endif %}
+        </div>
+        {% for c in p.commissions %}
+        <div class="orga-commission {% if c.imperative %}imperative{% endif %}">
+          <div class="fw-semibold">{{ c.titre }}</div>
+          {{ contact(c) }}
+          {% if orga_gestion %}{{ modifier(c) }}{% endif %}
+        </div>
+        {% endfor %}
+        {% if orga_gestion %}
+        <details class="orga-edit orga-ajout">
+          <summary><i class="bi bi-plus-circle me-1"></i>Ajouter une sous-tâche</summary>
+          <form method="post" action="{{ url_for('organigramme_add', pole_id=p.id) }}" class="d-grid gap-1 mt-1">
+            <input class="form-control form-control-sm" name="titre" placeholder="Nom de la sous-tâche" maxlength="120" required>
+            {{ champs(none) }}
+            <label class="small"><input type="checkbox" name="imperative"> Commission impérative</label>
+            <button class="btn btn-sm btn-primary">Ajouter</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    <div class="small text-muted mt-3"><span class="orga-legende"></span> Commission impérative</div>
+  </div>
+</div>
+
+<style>
+  #organigramme { scroll-margin-top: 80px; }
+  .orga { font-size: .85rem; overflow-wrap: anywhere; }
+  .orga-tete { background:#C90A7E; color:#fff; border-radius:0 0 14px 14px; padding:12px; text-align:center; max-width:640px; margin:0 auto 16px; }
+  .orga-tete a, .orga-pole a { color:#fff; }
+  .orga-responsables { display:flex; flex-wrap:wrap; justify-content:center; gap:8px 28px; margin-top:6px; }
+  .orga-titre { font-weight:700; }
+  .orga-nom { font-weight:600; }
+  .orga-poles { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:12px; align-items:start; }
+  .orga-pole { background:#009FE3; color:#fff; border-radius:0 14px 0 14px; padding:10px; text-align:center; margin-bottom:6px; }
+  .orga-commission { background:#EEF8FD; border-left:6px solid #BFE5F7; border-radius:8px; padding:8px 10px; margin-bottom:6px; }
+  .orga-commission.imperative { border-left-color:#C90A7E; }
+  .orga-edit summary { cursor:pointer; font-size:.75rem; opacity:.8; padding:4px 0; }
+  .orga-edit form { text-align:left; color:#222; }
+  .orga-tete .orga-edit label, .orga-pole .orga-edit label { color:#fff; }
+  .orga-ajout { border:1px dashed #9ccbe4; border-radius:8px; padding:4px 10px; }
+  .orga-legende { display:inline-block; width:10px; height:10px; background:#C90A7E; margin-right:4px; }
+</style>
