@@ -18,6 +18,24 @@
       </div>
 
       <div class="mb-3">
+        <label class="form-label fw-bold">Commission</label>
+        {% set cur_com = item.commission_id if item else (preselect or none) %}
+        <select name="commission_id" class="form-select">
+          <option value="">— Sans commission —</option>
+          {% set ns = namespace(pole=none) %}
+          {% for c in commissions %}
+            {% if c.pole != ns.pole %}
+              {% if ns.pole is not none %}</optgroup>{% endif %}
+              <optgroup label="{{ c.pole or 'Autres' }}">
+              {% set ns.pole = c.pole %}
+            {% endif %}
+            <option value="{{ c.id }}" {% if cur_com == c.id %}selected{% endif %}>{{ c.titre }}</option>
+          {% endfor %}
+          {% if ns.pole is not none %}</optgroup>{% endif %}
+        </select>
+      </div>
+
+      <div class="mb-3">
         <label class="form-label fw-bold">Description</label>
         <textarea name="description" class="form-control" rows="3"
                   placeholder="Détails, état, usage prévu (optionnel)…">{{ item.description if item else '' }}</textarea>

@@ -492,6 +492,12 @@ def migrate_db():
     except Exception:
         pass
     try:
+        # Commission du comité d'organisation (id d'une ligne type='commission' de la table organigramme)
+        c.execute("ALTER TABLE materiel ADD COLUMN commission_id INTEGER DEFAULT NULL")
+        conn.commit()
+    except Exception:
+        pass
+    try:
         c.execute("ALTER TABLE participants ADD COLUMN coach_id INTEGER DEFAULT NULL REFERENCES participants(id)")
         conn.commit()
     except Exception:
@@ -3473,14 +3479,41 @@ def planning_export():
 MATERIEL_STATUTS = {'a_faire': 'À faire', 'en_cours': 'En cours', 'fait': 'Fait'}
 app.jinja_env.globals['MATERIEL_STATUTS'] = MATERIEL_STATUTS
 
+def get_commissions(conn):
+    """Commissions du comité d'organisation (table organigramme), avec leur pôle."""
+    return [dict(r) for r in conn.execute(
+        """SELECT o.id, o.titre, p.titre AS pole
+           FROM organigramme o LEFT JOIN organigramme p ON p.id = o.parent_id
+           WHERE o.type='commission' ORDER BY o.id""").fetchall()]
+
+def _commission_id_form(f, commissions):
+    """Lit le champ commission_id du formulaire ; None si vide ou inconnu."""
+    try:
+        cid = int(f.get('commission_id') or 0)
+    except ValueError:
+        return None
+    return cid if cid in {c['id'] for c in commissions} else None
+
 @app.route('/materiel')
 @login_required
 def materiel_list():
     if not est_autorise('page', 'materiel', current_user): abort(403)
     conn = get_db()
     items = conn.execute('SELECT * FROM materiel ORDER BY intitule').fetchall()
+    commissions = get_commissions(conn)
     conn.close()
-    return render_template('materiel_list.html', items=items)
+    # Sections : une par commission (dans l'ordre de l'organigramme), puis « Sans commission ».
+    # Les commissions sans matériel restent affichées pour pouvoir y ajouter facilement.
+    par_commission = {c['id']: [] for c in commissions}
+    sans_commission = []
+    for m in items:
+        if m['commission_id'] in par_commission:
+            par_commission[m['commission_id']].append(m)
+        else:
+            sans_commission.append(m)
+    sections = [dict(c, items=par_commission[c['id']]) for c in commissions]
+    return render_template('materiel_list.html', items=items, sections=sections,
+                           sans_commission=sans_commission)
 
 @app.route('/materiel/new', methods=['GET', 'POST'])
 @login_required
@@ -3491,17 +3524,22 @@ def materiel_new():
         intitule = f.get('intitule', '').strip()
         if not intitule:
             flash('L\'intitulé est obligatoire.', 'danger')
-            return render_template('materiel_form.html', action='new', item=None)
+            conn = get_db(); commissions = get_commissions(conn); conn.close()
+            return render_template('materiel_form.html', action='new', item=None, commissions=commissions)
         statut = f.get('statut') if f.get('statut') in MATERIEL_STATUTS else 'a_faire'
         conn = get_db()
-        conn.execute('''INSERT INTO materiel (intitule, description, fournisseur, quantite, statut, updated_at)
-            VALUES (?,?,?,?,?,datetime('now'))''',
+        commission_id = _commission_id_form(f, get_commissions(conn))
+        conn.execute('''INSERT INTO materiel (intitule, description, fournisseur, quantite, statut, commission_id, updated_at)
+            VALUES (?,?,?,?,?,?,datetime('now'))''',
             (intitule, f.get('description', '').strip(), f.get('fournisseur', '').strip(),
-             int(f.get('quantite') or 1), statut))
+             int(f.get('quantite') or 1), statut, commission_id))
         conn.commit(); conn.close()
         flash('Matériel ajouté.', 'success')
         return redirect(url_for('materiel_list'))
-    return render_template('materiel_form.html', action='new', item=None)
+    conn = get_db(); commissions = get_commissions(conn); conn.close()
+    preselect = request.args.get('commission_id', type=int)
+    return render_template('materiel_form.html', action='new', item=None, commissions=commissions,
+                           preselect=preselect)
 
 @app.route('/materiel/<int:id>/edit', methods=['GET', 'POST'])
 @login_required
@@ -3515,18 +3553,22 @@ def materiel_edit(id):
         intitule = f.get('intitule', '').strip()
         if not intitule:
             conn.close()
+            commissions = get_commissions(conn)
+            conn.close()
             flash('L\'intitulé est obligatoire.', 'danger')
-            return render_template('materiel_form.html', action='edit', item=item)
+            return render_template('materiel_form.html', action='edit', item=item, commissions=commissions)
         statut = f.get('statut') if f.get('statut') in MATERIEL_STATUTS else 'a_faire'
-        conn.execute('''UPDATE materiel SET intitule=?, description=?, fournisseur=?, quantite=?, statut=?, updated_at=datetime('now')
+        commission_id = _commission_id_form(f, get_commissions(conn))
+        conn.execute('''UPDATE materiel SET intitule=?, description=?, fournisseur=?, quantite=?, statut=?, commission_id=?, updated_at=datetime('now')
             WHERE id=?''',
             (intitule, f.get('description', '').strip(), f.get('fournisseur', '').strip(),
-             int(f.get('quantite') or 1), statut, id))
+             int(f.get('quantite') or 1), statut, commission_id, id))
         conn.commit(); conn.close()
         flash('Matériel mis à jour.', 'success')
         return redirect(url_for('materiel_list'))
+    commissions = get_commissions(conn)
     conn.close()
-    return render_template('materiel_form.html', action='edit', item=item)
+    return render_template('materiel_form.html', action='edit', item=item, commissions=commissions)
 
 @app.route('/materiel/<int:id>/delete', methods=['POST'])
 @login_required
@@ -3555,12 +3597,17 @@ def materiel_export():
     if not (current_user.is_staff or current_user.has_droit('organisation')): abort(403)
     conn = get_db()
     items = conn.execute('SELECT * FROM materiel ORDER BY intitule').fetchall()
+    noms_commissions = {c['id']: c['titre'] for c in get_commissions(conn)}
     conn.close()
+    ordre = list(noms_commissions)
+    items = sorted(items, key=lambda m: (ordre.index(m['commission_id']) if m['commission_id'] in noms_commissions else len(ordre),
+                                         (m['intitule'] or '').lower()))
 
-    headers = ['Intitulé', 'Description', 'Fournisseur', 'Quantité', 'Statut']
+    headers = ['Commission', 'Intitulé', 'Description', 'Fournisseur', 'Quantité', 'Statut']
     rows = []
     for m in items:
         rows.append({
+            'commission': noms_commissions.get(m['commission_id'], 'Sans commission'),
             'intitule': m['intitule'],
             'description': m['description'] or '',
             'fournisseur': m['fournisseur'] or '',
@@ -3572,6 +3619,7 @@ def materiel_export():
         export_name="Matériel",
         headers=headers,
         rows=rows,
+        category_field='commission',
     )
 
     buf = BytesIO()
