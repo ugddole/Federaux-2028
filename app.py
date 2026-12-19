@@ -695,7 +695,7 @@ PAGE_DEFS = {
     'materiel': {'url': 'materiel_list', 'icon': 'bi-box-seam-fill', 'label': 'Matériel'},
     'contacts': {'url': 'contacts_list', 'icon': 'bi-person-lines-fill', 'label': 'Contacts'},
     'budget': {'url': 'budget_list', 'icon': 'bi-cash-coin', 'label': 'Budget'},
-    'programme_national': {'url': 'programme_national', 'icon': 'bi-file-earmark-text-fill', 'label': 'Programme national'},
+    'programme_national': {'url': 'programme_national', 'icon': 'bi-file-earmark-text-fill', 'label': 'Documents'},
     'reunions': {'url': 'reunions_list', 'icon': 'bi-calendar-event', 'label': 'Réunions'},
     'idees': {'url': 'idees_list', 'icon': 'bi-lightbulb-fill', 'label': 'Boîte à idées'},
     'organigramme': {'url': 'organigramme', 'icon': 'bi-diagram-3-fill', 'label': 'Organigramme'},
