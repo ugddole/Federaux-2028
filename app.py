@@ -497,6 +497,19 @@ def migrate_db():
     except Exception:
         pass
 
+    # --- Secours : réinitialisation du mot de passe admin ---
+    # Si la variable Railway RESET_ADMIN_PASSWORD existe, le mot de passe du
+    # premier compte admin est remplacé par cette valeur au démarrage.
+    # A SUPPRIMER de Railway une fois connecté.
+    _reset_pwd = os.environ.get('RESET_ADMIN_PASSWORD')
+    if _reset_pwd:
+        _adm = c.execute("SELECT id, email FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
+        if _adm:
+            c.execute("UPDATE users SET password_hash=? WHERE id=?",
+                      (generate_password_hash(_reset_pwd), _adm['id']))
+            conn.commit()
+            print('RESET ADMIN: mot de passe réinitialisé pour', _adm['email'], flush=True)
+
     if not c.execute("SELECT id FROM users WHERE email='admin@dole2028.fr'").fetchone():
         c.execute("INSERT INTO users (email,password_hash,nom,prenom,role) VALUES (?,?,?,?,?)",
                   ('admin@dole2028.fr', generate_password_hash('admin2028'), 'Admin', 'Dole 2028', 'admin'))
