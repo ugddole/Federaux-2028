@@ -491,6 +491,18 @@ def migrate_db():
         conn.commit()
     except Exception:
         pass
+    # Documents de la manifestation (page « Documents ») : fichiers déposés par le comité
+    c.execute('''CREATE TABLE IF NOT EXISTS documents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        titre TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        fichier TEXT NOT NULL,          -- nom du fichier stocké (uuid + extension)
+        nom_original TEXT NOT NULL,
+        taille INTEGER DEFAULT 0,
+        token TEXT NOT NULL UNIQUE,     -- lien de partage (non devinable)
+        created_at TEXT DEFAULT (datetime('now'))
+    )''')
+    conn.commit()
     try:
         # Commission du comité d'organisation (id d'une ligne type='commission' de la table organigramme)
         c.execute("ALTER TABLE materiel ADD COLUMN commission_id INTEGER DEFAULT NULL")
@@ -2153,14 +2165,97 @@ def programme_import():
         return redirect(url_for('programme'))
     return render_template('programme_import.html')
 
-# ── PROGRAMME NATIONAL (document partageable) ───────────────────────────────
+# ── DOCUMENTS DE LA MANIFESTATION (programme national + fichiers déposés) ────
+# Les fichiers sont stockés à côté de la base de données (donc sur le volume
+# persistant de Railway quand DATABASE_PATH pointe dessus).
+DOCUMENTS_DIR = os.path.join(os.path.dirname(os.path.abspath(DATABASE)), 'documents_manifestation')
+DOCUMENTS_EXTENSIONS = {'pdf', 'pptx', 'ppt', 'docx', 'doc', 'xlsx', 'xls', 'csv', 'txt',
+                        'png', 'jpg', 'jpeg', 'odt', 'ods', 'odp', 'zip'}
+DOCUMENTS_INLINE = {'pdf', 'png', 'jpg', 'jpeg', 'txt'}   # ouverts dans le navigateur, les autres sont téléchargés
+DOCUMENTS_MAX_OCTETS = 30 * 1024 * 1024
+
+def _taille_lisible(n):
+    n = n or 0
+    if n >= 1024 * 1024: return f"{n / (1024 * 1024):.1f} Mo".replace('.', ',')
+    if n >= 1024: return f"{round(n / 1024)} Ko"
+    return f"{n} o"
+app.jinja_env.filters['taille_lisible'] = _taille_lisible
+
 @app.route('/programme-national')
 @login_required
 def programme_national():
     if not est_autorise('page', 'programme_national', current_user):
         abort(403)
+    conn = get_db()
+    docs = [dict(r) for r in conn.execute('SELECT * FROM documents ORDER BY id DESC').fetchall()]
+    conn.close()
+    for d in docs:
+        d['ext'] = d['nom_original'].rsplit('.', 1)[-1].lower() if '.' in d['nom_original'] else ''
+        d['public_url'] = url_for('document_public', token=d['token'], nom=d['nom_original'], _external=True)
     public_url = url_for('static', filename='documents/programme_national_dole2028.html', _external=True)
-    return render_template('programme_national.html', public_url=public_url)
+    return render_template('programme_national.html', public_url=public_url, docs=docs,
+                           extensions=sorted(DOCUMENTS_EXTENSIONS))
+
+@app.route('/documents/ajouter', methods=['POST'])
+@login_required
+def document_ajouter():
+    if not est_autorise('page', 'programme_national', current_user):
+        abort(403)
+    fichier = request.files.get('fichier')
+    if not fichier or not fichier.filename:
+        flash('Choisissez un fichier à ajouter.', 'danger')
+        return redirect(url_for('programme_national'))
+    nom_original = os.path.basename(fichier.filename.replace('\\', '/')).strip()
+    ext = nom_original.rsplit('.', 1)[-1].lower() if '.' in nom_original else ''
+    if ext not in DOCUMENTS_EXTENSIONS:
+        flash("Ce type de fichier n'est pas accepté. Formats possibles : " + ', '.join(sorted(DOCUMENTS_EXTENSIONS)) + '.', 'danger')
+        return redirect(url_for('programme_national'))
+    os.makedirs(DOCUMENTS_DIR, exist_ok=True)
+    stocke = f"{uuid.uuid4().hex}.{ext}"
+    chemin = os.path.join(DOCUMENTS_DIR, stocke)
+    fichier.save(chemin)
+    taille = os.path.getsize(chemin)
+    if taille > DOCUMENTS_MAX_OCTETS:
+        os.remove(chemin)
+        flash(f"Fichier trop volumineux (maximum {DOCUMENTS_MAX_OCTETS // (1024 * 1024)} Mo).", 'danger')
+        return redirect(url_for('programme_national'))
+    titre = (request.form.get('titre') or '').strip() or nom_original.rsplit('.', 1)[0]
+    conn = get_db()
+    conn.execute('INSERT INTO documents (titre, description, fichier, nom_original, taille, token) VALUES (?,?,?,?,?,?)',
+                 (titre[:200], (request.form.get('description') or '').strip()[:500],
+                  stocke, nom_original, taille, uuid.uuid4().hex))
+    conn.commit(); conn.close()
+    flash('Document ajouté.', 'success')
+    return redirect(url_for('programme_national'))
+
+@app.route('/documents/<int:id>/supprimer', methods=['POST'])
+@login_required
+def document_supprimer(id):
+    if not est_autorise('page', 'programme_national', current_user):
+        abort(403)
+    conn = get_db()
+    doc = conn.execute('SELECT fichier FROM documents WHERE id=?', (id,)).fetchone()
+    if not doc: conn.close(); abort(404)
+    conn.execute('DELETE FROM documents WHERE id=?', (id,))
+    conn.commit(); conn.close()
+    try:
+        os.remove(os.path.join(DOCUMENTS_DIR, doc['fichier']))
+    except OSError:
+        pass
+    flash('Document supprimé.', 'success')
+    return redirect(url_for('programme_national'))
+
+@app.route('/d/<token>/<path:nom>')
+def document_public(token, nom):
+    """Lien de partage : accessible sans connexion à qui possède le lien."""
+    conn = get_db()
+    doc = conn.execute('SELECT * FROM documents WHERE token=?', (token,)).fetchone()
+    conn.close()
+    if not doc: abort(404)
+    chemin = os.path.join(DOCUMENTS_DIR, doc['fichier'])
+    if not os.path.isfile(chemin): abort(404)
+    ext = doc['nom_original'].rsplit('.', 1)[-1].lower() if '.' in doc['nom_original'] else ''
+    return send_file(chemin, as_attachment=ext not in DOCUMENTS_INLINE, download_name=doc['nom_original'])
 
 # ── FORUM ─────────────────────────────────────────────────────────────────────
 def forum_categories_masquees(user):

@@ -1,38 +1,73 @@
 {% extends "base.html" %}
+{% block title %}Documents{% endblock %}
 {% block content %}
-<div class="fscf-card">
+
+{# ── Programme de la manifestation (document intégré) ── #}
+<div class="fscf-card mb-3">
   <h2>📋 Programme de la Manifestation Nationale</h2>
-  <p>
+  <p style="display:flex; gap:10px; flex-wrap:wrap; margin:0;">
     <a class="btn-fscf" href="{{ url_for('static', filename='documents/programme_national_dole2028.html') }}" target="_blank">
       👁️ Voir le programme
     </a>
-  </p>
-
-  <hr style="margin:20px 0;">
-
-  <h3>✉️ Envoyer ce programme</h3>
-  <form id="sendProgrammeForm" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:10px;">
-    <input type="email" id="sendEmail" required placeholder="email@exemple.fr"
-           style="padding:8px 12px; border-radius:6px; border:1px solid #ccc; flex:1; min-width:220px;">
-    <button type="submit" class="btn-fscf">Envoyer par email</button>
-  </form>
-  <p style="font-size:0.85em; color:#888; margin-top:8px;">
-    Ouvre votre messagerie avec un email pré-rempli contenant le lien du programme.
+    <a class="btn-fscf" style="background:#0066CC;"
+       href="mailto:?subject={{ 'Programme – Manifestation Nationale FSCF – Dole 2028'|urlencode }}&body={{ ('Bonjour,\n\nVoici le lien vers le programme de la Manifestation Nationale FSCF – Dole 2028 :\n' ~ public_url ~ '\n\nCordialement.')|urlencode }}">
+      ✉️ Envoyer par email
+    </a>
   </p>
 </div>
 
-<script>
-document.getElementById('sendProgrammeForm').addEventListener('submit', function (e) {
-  e.preventDefault();
-  const email = document.getElementById('sendEmail').value;
-  const link = "{{ public_url }}";
-  const subject = encodeURIComponent("Programme – Manifestation Nationale FSCF – Dole 2028");
-  const body = encodeURIComponent(
-    "Bonjour,\n\nVoici le lien vers le programme de la Manifestation Nationale FSCF – Dole 2028 :\n" +
-    link +
-    "\n\nCordialement."
-  );
-  window.location.href = "mailto:" + email + "?subject=" + subject + "&body=" + body;
-});
-</script>
+{# ── Ajouter un document ── #}
+<div class="fscf-card mb-3">
+  <h3>➕ Ajouter un document</h3>
+  <form method="POST" action="{{ url_for('document_ajouter') }}" enctype="multipart/form-data"
+        style="display:grid; gap:10px; margin-top:10px; max-width:640px;">
+    <input type="file" name="fichier" required class="form-control"
+           accept=".{{ extensions|join(',.') }}">
+    <input type="text" name="titre" maxlength="200" class="form-control"
+           placeholder="Titre (facultatif — par défaut, le nom du fichier)">
+    <input type="text" name="description" maxlength="500" class="form-control"
+           placeholder="Description (facultatif)">
+    <div><button type="submit" class="btn-fscf"><i class="bi bi-upload me-1"></i>Ajouter</button></div>
+  </form>
+  <p style="font-size:0.85em; color:#888; margin-top:8px;">
+    Formats acceptés : {{ extensions|join(', ') }} — 30 Mo maximum par fichier.
+  </p>
+</div>
+
+{# ── Documents déposés ── #}
+{% if docs %}
+<div class="fscf-card">
+  <h3>📁 Autres documents de la manifestation</h3>
+  <div style="display:grid; gap:12px; margin-top:12px;">
+    {% for d in docs %}
+    <div style="border:1px solid #e5e5e5; border-radius:10px; padding:12px 14px;">
+      <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:flex-start;">
+        <div style="min-width:220px; flex:1;">
+          <strong>{{ d.titre }}</strong>
+          <span class="badge bg-light text-dark border ms-1">{{ d.ext|upper }}</span>
+          {% if d.description %}<div style="font-size:13px; color:#666;">{{ d.description }}</div>{% endif %}
+          <div style="font-size:12px; color:#999;">{{ d.nom_original }} · {{ d.taille|taille_lisible }} · ajouté le {{ d.created_at[:10] }}</div>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <a class="btn-fscf" href="{{ d.public_url }}" target="_blank">
+            {% if d.ext in ['pdf','png','jpg','jpeg','txt'] %}👁️ Voir{% else %}⬇️ Télécharger{% endif %}
+          </a>
+          <a class="btn-fscf" style="background:#0066CC;"
+             href="mailto:?subject={{ d.titre|urlencode }}&body={{ ('Bonjour,\n\nVoici le lien vers le document « ' ~ d.titre ~ ' » :\n' ~ d.public_url ~ '\n\nCordialement.')|urlencode }}">
+            ✉️ Envoyer
+          </a>
+          <form method="POST" action="{{ url_for('document_supprimer', id=d.id) }}" style="display:inline;"
+                onsubmit="return confirm('Supprimer ce document ? Les liens déjà envoyés ne fonctionneront plus.')">
+            <button type="submit" class="btn btn-sm btn-outline-danger" title="Supprimer"><i class="bi bi-trash"></i></button>
+          </form>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <p style="font-size:0.85em; color:#888; margin-top:10px;">
+    « Envoyer » ouvre votre messagerie avec un email pré-rempli contenant le lien. Toute personne qui reçoit ce lien peut ouvrir le document.
+  </p>
+</div>
+{% endif %}
 {% endblock %}
