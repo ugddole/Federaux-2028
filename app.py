@@ -11,9 +11,32 @@ from PIL import Image, ImageDraw, ImageFont
 import zipfile
 from functools import wraps
 from excel_export import build_export_workbook
+from google_login import init_google_login, emails_env
 
 app = Flask(__name__)
-app.secret_key = 'dole2028-fscf-secret-key'
+def _cle_secrete():
+    """Clé de signature des sessions : variable SECRET_KEY, sinon clé aléatoire gardée à côté
+    de la base (volume Railway). Elle ne doit plus figurer dans le code (dépôt public)."""
+    cle = os.environ.get('SECRET_KEY')
+    if cle:
+        return cle
+    chemin = os.path.join(os.path.dirname(os.path.abspath(os.environ.get('DATABASE_PATH', 'dole2028.db'))),
+                          'secret_key.txt')
+    try:
+        with open(chemin) as f:
+            cle = f.read().strip()
+    except OSError:
+        cle = ''
+    if not cle:
+        cle = uuid.uuid4().hex + uuid.uuid4().hex
+        try:
+            with open(chemin, 'w') as f:
+                f.write(cle)
+        except OSError:
+            pass
+    return cle
+
+app.secret_key = _cle_secrete()
 
 login_manager = LoginManager(app)
 login_manager.login_view = 'login'
@@ -1084,6 +1107,36 @@ def generate_badges_benevoles_all(only_missing=True):
     return out, len(ids)
 
 # ── AUTH ──────────────────────────────────────────────────────────────────────
+def connexion_google(email, nom):
+    """Qui entre avec Google ? Les comptes existants (même adresse e-mail), et les adresses
+    de la variable ADMIN_EMAILS (créées administrateurs si besoin). Les autres sont refusés."""
+    admins = emails_env('ADMIN_EMAILS')
+    conn = get_db()
+    row = conn.execute('SELECT * FROM users WHERE lower(email)=?', (email,)).fetchone()
+    if row is None and email in admins:
+        mots = (nom or email.split('@')[0]).split()
+        prenom, nom_famille = (mots[0], ' '.join(mots[1:]) or '-') if mots else ('Admin', '-')
+        conn.execute("INSERT INTO users (email,password_hash,nom,prenom,role) VALUES (?,?,?,?,'admin')",
+                     (email, generate_password_hash(uuid.uuid4().hex), nom_famille, prenom))
+        conn.commit()
+        row = conn.execute('SELECT * FROM users WHERE lower(email)=?', (email,)).fetchone()
+    elif row is not None and email in admins and row['role'] != 'admin':
+        conn.execute("UPDATE users SET role='admin' WHERE id=?", (row['id'],))
+        conn.commit()
+        row = conn.execute('SELECT * FROM users WHERE id=?', (row['id'],)).fetchone()
+    if row is None:
+        conn.close()
+        return None
+    # Pas de mot de passe provisoire à changer quand on entre avec Google
+    conn.execute('UPDATE users SET must_change_password=0 WHERE id=?', (row['id'],))
+    conn.commit()
+    row = conn.execute('SELECT * FROM users WHERE id=?', (row['id'],)).fetchone()
+    conn.close()
+    login_user(User(row), remember=True)
+    return redirect(url_for('dashboard'))
+
+init_google_login(app, on_login=connexion_google)
+
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     if current_user.is_authenticated:
