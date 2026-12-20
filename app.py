@@ -2310,6 +2310,24 @@ def document_public(token, nom):
     ext = doc['nom_original'].rsplit('.', 1)[-1].lower() if '.' in doc['nom_original'] else ''
     return send_file(chemin, as_attachment=ext not in DOCUMENTS_INLINE, download_name=doc['nom_original'])
 
+@app.route('/confidentialite')
+def confidentialite():
+    """Page publique : règles de confidentialité (exigée par Google pour la connexion Google)."""
+    return """<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Confidentialité - Dole 2028</title>
+<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem;line-height:1.6;color:#222}</style>
+</head><body>
+<h1>Règles de confidentialité</h1>
+<p>Cette application est utilisée par l'Union Gymnique Doloise (UGD) pour organiser la compétition Fédéraux 2028 à Dole et d'autres activités de l'association.</p>
+<h2>Données utilisées avec la connexion Google</h2>
+<p>Quand vous choisissez « Se connecter avec Google », nous recevons uniquement votre adresse e-mail et votre nom. Elles servent à vous reconnaître et à vous donner l'accès prévu pour votre rôle (bénévole, entraîneur, bureau...). Nous ne recevons ni votre mot de passe Google, ni vos contacts, ni vos fichiers.</p>
+<h2>Conservation et partage</h2>
+<p>Ces informations restent dans la base de l'application, ne sont ni vendues ni transmises à des tiers, et ne servent à aucune publicité. Elles sont supprimées sur simple demande.</p>
+<h2>Contact</h2>
+<p>Union Gymnique Doloise - ugddole@gmail.com</p>
+</body></html>"""
+
 # ── FORUM ─────────────────────────────────────────────────────────────────────
 def forum_categories_masquees(user):
     """Catégories du forum non visibles pour cet utilisateur, d'après la matrice
